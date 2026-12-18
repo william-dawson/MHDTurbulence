@@ -4,6 +4,9 @@ program main
   use basicmod
   use mpimod
   use boundarymod
+#if defined(USE_CUDA_SV) || defined(USE_CUDA_UC) || defined(USE_CUDA_FLUX)
+  use cuda_kernels_f90
+#endif
   use config, only: benchmarkmode
   implicit none
   real(8)::time_begin,time_end
@@ -17,6 +20,9 @@ program main
   if(myid_w == 0 .and. benchmarkmode ) print *, "Only initial and final snaps are dampped. Intermediate steps are not damped for benchmark."
   call GenerateGrid
   call GenerateProblem
+#if defined(USE_CUDA_SV) || defined(USE_CUDA_UC) || defined(USE_CUDA_FLUX)
+  call cuda_data_map_init()
+#endif
   call ConsvVariable
   call RealTimeAnalysis
   call Output(forceoutput)  
@@ -26,7 +32,10 @@ program main
   time_begin = omp_get_wtime()
   mloop: do nhy=1,nhymax
      call TimestepControl
-     if(mod(nhy,nhydis) .eq. 0  .and. .not. benchmarkmode .and. myid_w == 0) print *,nhy,time,dt
+     if(mod(nhy,nhydis) .eq. 0  .and. .not. benchmarkmode .and. myid_w == 0) then
+!$acc wait(2)
+        print *,nhy,time,dt
+     endif
      call BoundaryCondition
      call StateVevtor
      call GravForce
@@ -38,11 +47,17 @@ program main
      call DampPsi
      call PrimVariable
      time=time+dt
-     if(.not. benchmarkmode ) call RealTimeAnalysis
-     if(.not. benchmarkmode ) call Output(usualoutput)
+     if(.not. benchmarkmode ) then
+!$acc wait
+        call RealTimeAnalysis
+     endif
+     if(.not. benchmarkmode ) then
+        call Output(usualoutput)
+     endif
      if(time > timemax) exit mloop
   enddo mloop
 
+!$acc wait
   time_end = omp_get_wtime()
       
   if(myid_w == 0) print *, "total step, final dt, final time:", nhy,dt,time
